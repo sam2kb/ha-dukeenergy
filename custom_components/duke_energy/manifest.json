@@ -10,5 +10,5 @@
   "issue_tracker": "https://github.com/sam2kb/ha-dukeenergy/issues",
   "loggers": ["aiodukeenergy_co"],
   "requirements": ["aiodukeenergy-co==1.5.3"],
-  "version": "2.4.1"
+  "version": "2.5.0"
 }
