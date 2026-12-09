@@ -88,7 +88,8 @@
             "cost_rebuild_failed": "Costs could not be rebuilt. Check that the price entity is available, then try again. The previous settings have not been changed."
         },
         "abort": {
-            "no_meters": "No supported electric or gas meters were found for this account."
+            "no_meters": "No supported electric or gas meters were found for this account.",
+            "not_loaded": "Duke Energy is not running yet. Wait for setup to finish, then try again."
         },
         "progress": {
             "rebuild_cost": "Rebuilding costs from stored consumption. This may take a moment."

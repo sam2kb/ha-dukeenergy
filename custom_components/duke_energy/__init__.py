@@ -13,10 +13,16 @@ from homeassistant.components.recorder import (
 )
 from homeassistant.components.recorder.statistics import list_statistic_ids
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import aiohttp_client, config_entry_oauth2_flow
+from homeassistant.helpers import (
+    aiohttp_client,
+    config_entry_oauth2_flow,
+)
+from homeassistant.helpers import (
+    device_registry as dr,
+)
 
 from .api import DukeEnergyAuth
-from .const import DOMAIN, PLATFORMS
+from .const import DOMAIN, PLATFORMS, looks_like_email, mask_email
 from .coordinator import DukeEnergyConfigEntry, DukeEnergyCoordinator
 from .oauth import DukeEnergyOAuth2Implementation
 
@@ -28,6 +34,11 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: DukeEnergyConfigEntry) -> bool:
     """Set up Duke Energy from a config entry."""
+    # Older entries were titled with the full email, which Home Assistant writes
+    # into log messages. Rename to the masked form once.
+    if looks_like_email(entry.title):
+        hass.config_entries.async_update_entry(entry, title=mask_email(entry.title))
+
     # Register our OAuth implementation
     config_entry_oauth2_flow.async_register_implementation(
         hass,
@@ -91,6 +102,31 @@ async def async_migrate_entry(
 async def async_unload_entry(hass: HomeAssistant, entry: DukeEnergyConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    _hass: HomeAssistant,
+    entry: DukeEnergyConfigEntry,
+    device_entry: dr.DeviceEntry,
+) -> bool:
+    """
+    Allow deleting a device Duke no longer reports.
+
+    Only devices whose identifier is no longer among the coordinator's meters
+    or accounts can be removed, so a meter swap leaves the old device
+    deletable while statistics are always preserved.
+    """
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        return False
+    in_use = set(coordinator.meter_info)
+    in_use.update(
+        f"account_{info.src_acct_id}" for info in coordinator.meter_info.values()
+    )
+    return not any(
+        domain == DOMAIN and identifier in in_use
+        for domain, identifier in device_entry.identifiers
+    )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: DukeEnergyConfigEntry) -> None:

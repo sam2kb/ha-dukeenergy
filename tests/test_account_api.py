@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-from aiohttp import ClientResponseError
+from aiohttp import ClientResponseError, RequestInfo
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
@@ -55,6 +55,31 @@ def meter_details(service="ELECTRIC", serial="meter-1"):
     }
 
 
+def _raise_for_status_with_url(response):
+    """Raise a ClientResponseError carrying a yarl URL, as aiohttp does."""
+    if response.status < 400:
+        return
+    url = URL(response._url)
+    raise ClientResponseError(
+        request_info=RequestInfo(
+            url=url, method=response.method, headers={}, real_url=url
+        ),
+        history=None,
+        status=response.status,
+        headers=response.headers,
+    )
+
+
+def account_details_side_effect(responses):
+    """Route account/details per accountNumber to a (payload, status) pair."""
+
+    async def _details(method, url, data):
+        payload, status = responses[data["accountNumber"]]
+        return AiohttpClientMockResponse(method, url, json=payload, status=status)
+
+    return _details
+
+
 @pytest.fixture
 async def api_transport(monkeypatch):
     # Older HA test doubles omit aiohttp's status-derived `ok` property.
@@ -62,6 +87,24 @@ async def api_transport(monkeypatch):
         AiohttpClientMockResponse,
         "ok",
         property(lambda response: response.status < 400),
+        raising=False,
+    )
+    # ...and the content type aiohttp derives from the response headers. The
+    # pinned client rejects a success body that does not look like JSON.
+    monkeypatch.setattr(
+        AiohttpClientMockResponse,
+        "content_type",
+        property(
+            lambda response: response._headers.get("content-type", "application/json")
+        ),
+        raising=False,
+    )
+    # The mock raises errors with a string real_url; aiohttp uses a URL, which
+    # the pinned client's error redaction expects.
+    monkeypatch.setattr(
+        AiohttpClientMockResponse,
+        "raise_for_status",
+        _raise_for_status_with_url,
         raising=False,
     )
     transport = AiohttpClientMocker()
@@ -98,7 +141,7 @@ async def test_client_temperature_strings_reach_native_recorder(
     """Real client output records numeric temperature and permits cost ingestion."""
     client, transport = api_transport
     transport.get(BASE + "/account/list", json=account_payload())
-    transport.get(BASE + "/account-details-v2", json=meter_details(service))
+    transport.post(BASE + "/account/details", json=meter_details(service))
     transport.post(
         BASE + "/account/usage/graph",
         json={
@@ -154,7 +197,7 @@ async def test_account_discovery_uses_new_route_and_normalizes_fields(
         BASE + "/account/list",
         json=account_payload(legacy=legacy, explicit_ids=explicit_ids),
     )
-    transport.get(BASE + "/account-details-v2", json=meter_details())
+    transport.post(BASE + "/account/details", json=meter_details())
 
     accounts = await client.get_accounts()
     account = accounts["0000123456"]
@@ -162,11 +205,10 @@ async def test_account_discovery_uses_new_route_and_normalizes_fields(
     assert account["srcAcctId"] == ("existing-source" if explicit_ids else "0000123456")
     assert account["srcAcctId2"] == ("secondary" if explicit_ids else "")
     assert account["primaryBpNumber"] == "primary-test"
-    details_query = transport.mock_calls[1][1].query
-    assert details_query["srcSysCd"] == account["srcSysCd"]
-    assert details_query["srcAcctId"] == account["srcAcctId"]
-    assert details_query["primaryBpNumber"] == "primary-test"
-    assert details_query["relatedBpNumber"] == "related-test"
+    details_call = transport.mock_calls[1]
+    assert details_call[0].upper() == "POST"
+    assert details_call[1].path == "/account/details"
+    assert details_call[2] == {"accountNumber": "0000123456"}
     assert transport.mock_calls[0][1].path == "/account/list"
     assert transport.mock_calls[0][1].query["fetchFreshData"] == "true"
     assert all(
@@ -186,15 +228,14 @@ async def test_empty_source_ids_and_legacy_bp_values_use_new_fields(
         srcSysCd=empty, srcAcctId=empty, srcAcctId2=empty, primaryBpNumber=empty
     )
     transport.get(BASE + "/account/list", json=payload)
-    transport.get(BASE + "/account-details-v2", json=meter_details())
+    transport.post(BASE + "/account/details", json=meter_details())
     account = (await client.get_accounts())["0000123456"]
     assert (account["srcSysCd"], account["srcAcctId"], account["srcAcctId2"]) == (
         "ISU",
         "0000123456",
         "",
     )
-    assert transport.mock_calls[1][1].query["primaryBpNumber"] == "primary-test"
-    assert transport.mock_calls[1][1].query["relatedBpNumber"] == "related-test"
+    assert transport.mock_calls[1][2] == {"accountNumber": "0000123456"}
 
 
 async def test_current_bp_numbers_take_precedence_over_legacy_fields(api_transport):
@@ -203,11 +244,10 @@ async def test_current_bp_numbers_take_precedence_over_legacy_fields(api_transpo
     payload["relatedBPNumber"] = "current-related"
     payload["accounts"][0]["primaryBPNumber"] = "current-primary"
     transport.get(BASE + "/account/list", json=payload)
-    transport.get(BASE + "/account-details-v2", json=meter_details())
-    await client.get_accounts()
-    query = transport.mock_calls[1][1].query
-    assert query["primaryBpNumber"] == "current-primary"
-    assert query["relatedBpNumber"] == "current-related"
+    transport.post(BASE + "/account/details", json=meter_details())
+    accounts = await client.get_accounts()
+    assert accounts["0000123456"]["primaryBpNumber"] == "current-primary"
+    assert transport.mock_calls[1][2] == {"accountNumber": "0000123456"}
 
 
 @pytest.mark.parametrize(
@@ -225,7 +265,7 @@ async def test_new_accounts_feed_existing_usage_and_billing_methods(
     transport.get(
         BASE + "/account/list", json=account_payload(explicit_ids=explicit_ids)
     )
-    transport.get(BASE + "/account-details-v2", json=meter_details(service))
+    transport.post(BASE + "/account/details", json=meter_details(service))
     transport.post(
         BASE + "/account/usage/graph",
         json={
@@ -251,21 +291,22 @@ async def test_new_accounts_feed_existing_usage_and_billing_methods(
     billing = await client.get_billing_payment_info()
     assert billing["0000123456"]["balance"] == 10
     bodies = [call[2] for call in transport.mock_calls if call[0].upper() == "POST"]
-    assert len(bodies) == 2
-    for body in bodies:
-        assert body["serviceType"] == service
-    assert bodies[0]["srcSysCd"] == ("CUSTOM" if explicit_ids else "ISU")
-    assert bodies[0]["srcAcctId"] == (
+    assert len(bodies) == 3
+    assert bodies[0] == {"accountNumber": "0000123456"}
+    usage_body, comparison_body = bodies[1], bodies[2]
+    assert usage_body["serviceType"] == service
+    assert usage_body["srcSysCd"] == ("CUSTOM" if explicit_ids else "ISU")
+    assert usage_body["srcAcctId"] == (
         "existing-source" if explicit_ids else "0000123456"
     )
-    assert bodies[0]["srcAcctId2"] == ("secondary" if explicit_ids else "")
-    assert bodies[1]["accountNumber"] == "0000123456"
-    assert "srcSysCd" not in bodies[1]
-    assert "srcAcctId" not in bodies[1]
-    assert bodies[1]["meterNumber"] == "meter-1"
-    assert bodies[1]["unitOfMeasure"] == ("CCF" if service == "GAS" else "KWH")
-    assert bodies[1]["periodType"] == "BILLINGCYCLE"
-    assert bodies[1]["startDate"] == "10/27/2026"
+    assert usage_body["srcAcctId2"] == ("secondary" if explicit_ids else "")
+    assert comparison_body["accountNumber"] == "0000123456"
+    assert "srcSysCd" not in comparison_body
+    assert "srcAcctId" not in comparison_body
+    assert comparison_body["meterNumber"] == "meter-1"
+    assert comparison_body["unitOfMeasure"] == ("CCF" if service == "GAS" else "KWH")
+    assert comparison_body["periodType"] == "BILLINGCYCLE"
+    assert comparison_body["startDate"] == "10/27/2026"
     assert (
         len([call for call in transport.mock_calls if call[1].path == "/account/list"])
         == 1
@@ -281,13 +322,15 @@ async def test_multiple_accounts_keep_separate_source_ids_and_meter_links(
         {"accountNumber": "0000654321", "primaryBPNumber": "second-bp"}
     )
     transport.get(BASE + "/account/list", json=payload)
-    transport.get(
-        URL(BASE + "/account-details-v2").with_query(srcAcctId="existing-source"),
-        json=meter_details(),
-    )
-    transport.get(
-        URL(BASE + "/account-details-v2").with_query(srcAcctId="0000654321"),
-        json=meter_details("GAS", "meter-2"),
+    transport.request(
+        "post",
+        BASE + "/account/details",
+        side_effect=account_details_side_effect(
+            {
+                "0000123456": (meter_details(), 200),
+                "0000654321": (meter_details("GAS", "meter-2"), 200),
+            }
+        ),
     )
     meters = await client.get_meters()
     assert meters["meter-1"]["account"]["srcAcctId"] == "existing-source"
@@ -299,7 +342,7 @@ async def test_multiple_accounts_keep_separate_source_ids_and_meter_links(
 async def test_account_cache_and_explicit_refresh_are_preserved(api_transport):
     client, transport = api_transport
     transport.get(BASE + "/account/list", json=account_payload())
-    transport.get(BASE + "/account-details-v2", json=meter_details())
+    transport.post(BASE + "/account/details", json=meter_details())
     original = await client.get_accounts()
     assert await client.get_accounts() is original
     assert transport.call_count == 2
@@ -323,7 +366,7 @@ async def test_new_route_errors_are_not_retried_with_different_credentials(
 async def test_failed_account_refresh_keeps_previous_cache(api_transport):
     client, transport = api_transport
     transport.get(BASE + "/account/list", json=account_payload())
-    transport.get(BASE + "/account-details-v2", json=meter_details())
+    transport.post(BASE + "/account/details", json=meter_details())
     original = await client.get_accounts()
     transport.clear_requests()
     payload = account_payload()
@@ -331,12 +374,15 @@ async def test_failed_account_refresh_keeps_previous_cache(api_transport):
         {"accountNumber": "0000654321", "primaryBPNumber": "second-bp"}
     )
     transport.get(BASE + "/account/list", json=payload)
-    transport.get(
-        URL(BASE + "/account-details-v2").with_query(srcAcctId="0000123456"),
-        json=meter_details(),
-    )
-    transport.get(
-        URL(BASE + "/account-details-v2").with_query(srcAcctId="0000654321"), status=503
+    transport.request(
+        "post",
+        BASE + "/account/details",
+        side_effect=account_details_side_effect(
+            {
+                "0000123456": (meter_details(), 200),
+                "0000654321": (None, 503),
+            }
+        ),
     )
     with pytest.raises(ClientResponseError):
         await client.get_accounts(fresh=True)

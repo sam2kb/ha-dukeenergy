@@ -91,7 +91,8 @@
       "invalid_price": "The static price must be a positive number."
     },
     "abort": {
-      "no_meters": "No supported electric or gas meters were found for this account."
+      "no_meters": "No supported electric or gas meters were found for this account.",
+      "not_loaded": "Duke Energy is not running yet. Wait for setup to finish, then try again."
     }
   },
   "entity": {

@@ -122,14 +122,16 @@ async def test_update(
     # most ~26h out given the ±2h offset) and into a new ET day — otherwise the
     # scheduled poll could land on the same day and short-circuit on the
     # "already retrieved today" guard before get_meters is called. ---
+    inserts_before = len(stats_store.mock_add.call_args_list)
     freezer.tick(timedelta(hours=48))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert coordinator.last_update_success is True
     assert mock_api_with_meters.get_meters.call_count == 2
-    _, incremental_stats = _call_for(stats_store, consumption_id)
-    assert incremental_stats == []
+    # Nothing new is written, and an empty insert is not queued at all.
+    new_inserts = stats_store.mock_add.call_args_list[inserts_before:]
+    assert all(call.args[1]["statistic_id"] != consumption_id for call in new_inserts)
 
 
 async def test_daily_temperature_is_the_mean_of_the_days_readings(

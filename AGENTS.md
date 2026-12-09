@@ -12,7 +12,7 @@ It is a fork of [hunterjm/ha-dukeenergy](https://github.com/hunterjm/ha-dukeener
 the changelog dates this fork's own work from 2026-10-19.
 
 Every call to Duke Energy goes through the `aiodukeenergy-co` package from PyPI
-(import name `aiodukeenergy_co`), pinned to 1.3.2. The pin appears in four
+(import name `aiodukeenergy_co`), pinned to 1.5.3. The pin appears in four
 places that have to agree: `custom_components/duke_energy/manifest.json`
 `requirements`, which is what Home Assistant installs; the `dev` group in
 `pyproject.toml`; `requirements-test-current.txt`; and `uv.lock`. There is no
@@ -94,15 +94,24 @@ callback (`config_flow.py`).
   committed them yet, so the energy dashboard cannot read them until `complete`.
 - `diagnostics.py` dumps the entry and coordinator state with tokens and
   `entity_id` redacted.
+- The entry title masks the account email (`mask_email` in `const.py`) because
+  Home Assistant writes the title into log messages; setup renames an older
+  entry that still carries the full address. Devices for meters Duke no longer
+  reports can be deleted from their device page
+  (`__init__.py:async_remove_config_entry_device`), and their statistics are
+  kept.
 
 ### aiodukeenergy-co library
 
 External PyPI dependency, described above. The parts that matter here:
 
 - `dukeenergy.py`: the `DukeEnergy` client with `get_accounts()`, `get_meters()`,
-  `get_energy_usage()`, `get_monthly_usage()`, `get_billing_payment_info()` and
-  `get_invoices()`. Accounts and meters are cached in memory; pass
-  `fresh=True` to bypass the cache.
+  `get_energy_usage()`, `get_monthly_usage()`, `get_billing_payment_info()`,
+  `get_invoices()` and `get_invoice_pdf()`. Accounts and meters are cached in
+  memory; pass `fresh=True` to bypass the cache. Account details come from a
+  POST to `account/details` and invoices from
+  `billing-and-payment/invoice/list`; both moved with Duke's app 7.12.1, so
+  keep the client at 1.5.3 or newer.
 - `duke_auth.py`: `AbstractDukeEnergyAuth`, whose `request()` injects the Duke
   bearer token and refreshes it as needed, and a standalone `DukeEnergyAuth`
   used outside Home Assistant.
@@ -212,6 +221,10 @@ does.
   Home Assistant finishes starting, so a cost update during entry setup can
   deadlock until the bootstrap timeout cancels setup. Cost work is deferred with
   `async_at_started` (`_async_update_costs_when_started`).
+- A running poll is cancelled when the entry unloads (`_on_unload`), and the
+  recorder flush gives up after 30 minutes (`_RECORDER_TIMEOUT_MINUTES`), so a
+  reload cannot leave two writers and a stalled recorder cannot leave the
+  status stuck on recording.
 - Config entry version is 2, minor version 1. A version 1 entry is migrated to
   an empty-data version 2 entry, which then asks for reauthentication.
 - Version bumps: the git tag, `manifest.json`, `pyproject.toml` and the

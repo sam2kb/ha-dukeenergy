@@ -13,9 +13,12 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
 
-from custom_components.duke_energy import async_setup_entry
+from custom_components.duke_energy import (
+    async_remove_config_entry_device,
+    async_setup_entry,
+)
 from custom_components.duke_energy.const import DOMAIN
-from custom_components.duke_energy.coordinator import DukeEnergyCoordinator
+from custom_components.duke_energy.coordinator import DukeEnergyCoordinator, MeterInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 
@@ -67,6 +70,9 @@ async def test_setup_entry(
 
     # Coordinator is stored on the entry
     assert isinstance(mock_config_entry.runtime_data, DukeEnergyCoordinator)
+
+    # The entry title is masked rather than left as the account email.
+    assert mock_config_entry.title == "t\u2022\u2022\u2022@ex\u2022\u2022\u2022.com"
 
 
 async def test_setup_entry_raises_on_missing_token(
@@ -219,3 +225,45 @@ async def test_remove_entry_keeps_statistics_for_other_login(
         await async_remove_entry(hass, mock_config_entry)
 
     get_recorder.assert_not_called()
+
+
+async def test_stale_devices_can_be_removed_but_live_ones_cannot(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Only devices Duke no longer reports are removable; statistics are kept."""
+    coordinator = Mock()
+    coordinator.meter_info = {"123": MeterInfo("ELECTRIC", "src-1")}
+    mock_config_entry.runtime_data = coordinator
+
+    live_meter = Mock(identifiers={(DOMAIN, "123")})
+    live_account = Mock(identifiers={(DOMAIN, "account_src-1")})
+    stale_meter = Mock(identifiers={(DOMAIN, "old-meter")})
+
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, live_meter)
+        is False
+    )
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, live_account)
+        is False
+    )
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, stale_meter)
+        is True
+    )
+
+
+async def test_device_removal_is_denied_while_the_entry_is_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A device is not removable before the coordinator exists."""
+    mock_config_entry.runtime_data = None
+
+    assert (
+        await async_remove_config_entry_device(
+            hass, mock_config_entry, Mock(identifiers={(DOMAIN, "old-meter")})
+        )
+        is False
+    )

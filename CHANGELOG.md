@@ -9,6 +9,14 @@ The 2.2.0 entry credits the features inherited from that base.
 
 ## [Unreleased]
 
+- Update `aiodukeenergy-co` to 1.5.3. Duke's app 7.12.1 moved account details and the invoice list, so the client now posts to `account/details` and `billing-and-payment/invoice/list`. The update also fixes hourly temperatures landing a day late, keeps the last hour of a window when a duplicate and a missing hour overlap, releases connections it used to hold, reports a non-JSON response from Duke's edge as blocked instead of as an API error, dates the bill-cycle summary in Eastern time whatever the host time zone, and redacts personal data from logs.
+- Stop an in-flight poll when the config entry is reloaded or removed, so two downloads cannot write the same statistics.
+- Fail a poll after 30 minutes if the recorder stops committing queued statistics, instead of leaving the status on Fetching. Skip empty statistics inserts.
+- Report that Duke Energy is not running yet when cost options are opened during setup, and keep a requested backfill for the first poll after it loads.
+- Mask the account email in the config entry title, since Home Assistant writes the title into logs. Existing entries are renamed once; devices, statistics and sign-in are unchanged.
+- Allow deleting the device for a meter Duke no longer reports, such as after a meter swap. Statistics are kept.
+- Accumulate usage in date order so totals do not depend on the order Duke returns rows.
+
 ## [2.4.1] - 2026-11-26
 
 - Fix setup being cancelled after a Home Assistant restart when cost tracking is enabled. The first poll waited for the recorder, which does not process its queue until startup finishes; cost updates now run once Home Assistant has started. Reported and fixed by @QbitPrime in #13.

@@ -171,7 +171,9 @@ an immediate poll. **Next scheduled update** shows the actual next attempt;
 
 Devices: one per account (`Status`, `Last updated`, `Next scheduled update`,
 bill-cycle and last-year costs, bill balance/due date/status) and one per meter
-(`Last changed`, bill-cycle and last-year usage).
+(`Last changed`, bill-cycle and last-year usage). After a meter swap, the device
+for a meter Duke no longer reports can be deleted from its device page; its
+statistics are kept.
 
 ### Updating and removing
 

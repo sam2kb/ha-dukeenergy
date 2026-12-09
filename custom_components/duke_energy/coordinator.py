@@ -86,6 +86,10 @@ _MAX_CONCURRENT_REQUESTS = 3
 # poll sends a single batch and never waits.
 _BATCH_INTERVAL_SECONDS = 0.5
 
+# A recorder that stops answering must not strand a poll in the recording
+# state forever. Fail the poll and retry at the next scheduled slot instead.
+_RECORDER_TIMEOUT_MINUTES = 30
+
 # A rejected token must start reauthentication; it is never evidence that the
 # history horizon was reached.
 _AUTH_FAILURE_STATUSES = frozenset({HTTPStatus.UNAUTHORIZED})
@@ -227,6 +231,7 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
         # current) when the graph lookup fails on a later poll.
         self._cycle_start_by_account: dict[str, datetime] = {}
         self._unsub_scheduled: Callable[[], None] | None = None
+        self._refresh_task: asyncio.Task[None] | None = None
         self._daily_offset: timedelta | None = None
         self._offset_date: date | None = None
 
@@ -239,16 +244,22 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
 
     def _on_unload(self) -> None:
         """
-        Cancel any pending scheduled update.
+        Cancel any pending scheduled or running update.
 
         Statistics are intentionally NOT cleared here. Unload runs on every
         reload and restart, so wiping the external statistics would discard all
         history. History is cleared only when the config entry is removed (see
         async_remove_entry).
+
+        A running poll is cancelled so a reload cannot leave two downloads
+        writing the same statistics.
         """
         if self._unsub_scheduled is not None:
             self._unsub_scheduled()
             self._unsub_scheduled = None
+        if self._refresh_task is not None and not self._refresh_task.done():
+            self._refresh_task.cancel()
+        self._refresh_task = None
 
     async def async_shutdown(self) -> None:
         """Cancel both the native coordinator and our custom poll schedule."""
@@ -312,7 +323,7 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
 
         @callback
         def _trigger_refresh(_now: datetime) -> None:
-            self.hass.async_create_task(self.async_refresh())
+            self._refresh_task = self.hass.async_create_task(self.async_refresh())
 
         self._unsub_scheduled = async_track_point_in_time(
             self.hass, _trigger_refresh, next_poll_time
@@ -417,7 +428,7 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
 
                 consumption_statistics = []
 
-                for start, data in usage.items():
+                for start, data in sorted(usage.items()):
                     if (
                         last_stats_time is not None
                         and start.timestamp() <= last_stats_time
@@ -454,10 +465,10 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
                     len(consumption_statistics),
                     consumption_statistic_id,
                 )
-                async_add_external_statistics(
-                    self.hass, consumption_metadata, consumption_statistics
-                )
                 if consumption_statistics:
+                    async_add_external_statistics(
+                        self.hass, consumption_metadata, consumption_statistics
+                    )
                     self._stats_queued = True
                     if has_yesterday_data:
                         # Only the newest day counts as a change: every
@@ -530,7 +541,7 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
         self._statistic_ids.add(statistic_id)
 
         daily_temps: dict[date, list[float]] = {}
-        for start, data in usage.items():
+        for start, data in sorted(usage.items()):
             # The client preserves Duke's numeric strings. Invalid or missing
             # temperatures must not interrupt consumption and cost ingestion.
             try:
@@ -594,7 +605,14 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
         the statistics are queryable. The guard skips the flip if another poll
         has since moved the status on.
         """
-        await self._async_flush_recorder()
+        try:
+            await self._async_flush_recorder()
+        except UpdateFailed as err:
+            # The poll already succeeded and its rows are queued; a stalled
+            # recorder leaves the status on recording rather than failing the
+            # poll that queued them.
+            _LOGGER.warning("Duke Energy statistics are still uncommitted: %s", err)
+            return
         if self.status == STATUS_RECORDING:
             self.status = STATUS_COMPLETE
             self.async_update_listeners()
@@ -603,7 +621,15 @@ class DukeEnergyCoordinator(DataUpdateCoordinator[None]):
         """Wait until preceding recorder imports are committed and queryable."""
         future = self.hass.loop.create_future()
         get_instance(self.hass).queue_task(SynchronizeTask(future))
-        await future
+        try:
+            async with asyncio.timeout(_RECORDER_TIMEOUT_MINUTES * 60):
+                await future
+        except TimeoutError as err:
+            msg = (
+                "The recorder did not commit Duke Energy statistics within "
+                f"{_RECORDER_TIMEOUT_MINUTES} minutes"
+            )
+            raise UpdateFailed(msg) from err
 
     async def async_rebuild_costs(self, cost_meters: dict[str, dict[str, Any]]) -> None:
         """Explicitly reprice stored consumption without a reload or Duke call."""

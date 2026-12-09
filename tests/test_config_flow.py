@@ -105,7 +105,7 @@ async def test_oauth_create_entry(
     result = await flow.async_oauth_create_entry(_make_oauth_data())
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "test@example.com"
+    assert result["title"] == "t•••@ex•••.com"
     # Unique ID is internal_identifier, not email â€” drives deduplication logic.
     assert flow.unique_id == "test-user-id"
 
@@ -258,7 +258,7 @@ async def test_paste_callback_creates_entry(
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "test@example.com"
+    assert result["title"] == "t•••@ex•••.com"
 
 
 async def test_callback_view_creates_entry(
@@ -450,6 +450,21 @@ async def _save(hass: HomeAssistant, flow_id: str, *, backfill: bool = False) ->
     return await hass.config_entries.options.async_configure(
         result["flow_id"], {"backfill_cost": backfill}
     )
+
+
+async def test_options_flow_reports_entry_not_loaded(
+    recorder_mock: object,
+    enable_custom_integrations: object,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Opening cost options before setup finishes says so instead of erroring."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
 
 
 async def test_options_flow_saves_sensor_mode(

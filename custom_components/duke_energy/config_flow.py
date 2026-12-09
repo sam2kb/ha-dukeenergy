@@ -33,7 +33,7 @@ from homeassistant.helpers.selector import (
 )
 from yarl import URL
 
-from .const import DOMAIN, IOS_USER_AGENT, MOBILE_REDIRECT_URI
+from .const import DOMAIN, IOS_USER_AGENT, MOBILE_REDIRECT_URI, mask_email
 from .coordinator import _SUPPORTED_METER_TYPES, DukeEnergyConfigEntry
 from .oauth import DukeEnergyOAuth2Implementation
 
@@ -255,7 +255,9 @@ class DukeEnergyOAuth2FlowHandler(
             )
         self._abort_if_unique_id_configured()
 
-        return self.async_create_entry(title=email or user_id, data=data)
+        return self.async_create_entry(
+            title=mask_email(email) if email else user_id, data=data
+        )
 
 
 # Expected price unit per meter service type, surfaced in the form so users
@@ -287,7 +289,9 @@ class DukeEnergyOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show the meter menu and route to the chosen meter or to Save."""
         if not hasattr(self, "_meters"):
-            coordinator = self.config_entry.runtime_data
+            coordinator = getattr(self.config_entry, "runtime_data", None)
+            if coordinator is None:
+                return self.async_abort(reason="not_loaded")
             self._meters = {
                 serial: {"serviceType": info.service_type}
                 for serial, info in coordinator.meter_info.items()
@@ -424,13 +428,18 @@ class DukeEnergyOptionsFlow(OptionsFlow):
         if user_input is not None:
             backfill = user_input.get("backfill_cost", False)
             if backfill:
+                coordinator = getattr(self.config_entry, "runtime_data", None)
+                if coordinator is None:
+                    # The entry is mid-setup or reloading. Keep the request so
+                    # the first poll after it loads consumes it.
+                    self._rebuild_deferred = True
+                    return await self.async_step_finish()
                 self._rebuild_requested = True
                 self._rebuild_task = self.hass.async_create_task(
-                    self.config_entry.runtime_data.async_rebuild_costs(
-                        self._cost_meters
-                    ),
+                    coordinator.async_rebuild_costs(self._cost_meters),
                     name="duke_energy_cost_rebuild",
                 )
+                self.config_entry.async_on_unload(self._rebuild_task.cancel)
                 return await self.async_step_rebuild()
             return await self.async_step_finish()
 
@@ -477,9 +486,12 @@ class DukeEnergyOptionsFlow(OptionsFlow):
         rebuilt = getattr(self, "_rebuild_requested", False) and not getattr(
             self, "_rebuild_error", False
         )
-        pending_backfill = (
-            False if rebuilt else self.config_entry.options.get("backfill_cost", False)
-        )
+        if getattr(self, "_rebuild_deferred", False):
+            pending_backfill = True
+        elif rebuilt:
+            pending_backfill = False
+        else:
+            pending_backfill = self.config_entry.options.get("backfill_cost", False)
         return self.async_create_entry(
             data={"cost_meters": self._cost_meters, "backfill_cost": pending_backfill}
         )
