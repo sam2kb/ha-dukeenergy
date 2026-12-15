@@ -203,7 +203,12 @@ async def test_account_discovery_uses_new_route_and_normalizes_fields(
     account = accounts["0000123456"]
     assert account["srcSysCd"] == ("CUSTOM" if explicit_ids else "ISU")
     assert account["srcAcctId"] == ("existing-source" if explicit_ids else "0000123456")
-    assert account["srcAcctId2"] == ("secondary" if explicit_ids else "")
+    # 1.5.4 no longer normalizes or sends srcAcctId2; a value the API returns
+    # is passed through untouched.
+    if explicit_ids:
+        assert account["srcAcctId2"] == "secondary"
+    else:
+        assert "srcAcctId2" not in account
     assert account["primaryBpNumber"] == "primary-test"
     details_call = transport.mock_calls[1]
     assert details_call[0].upper() == "POST"
@@ -230,10 +235,9 @@ async def test_empty_source_ids_and_legacy_bp_values_use_new_fields(
     transport.get(BASE + "/account/list", json=payload)
     transport.post(BASE + "/account/details", json=meter_details())
     account = (await client.get_accounts())["0000123456"]
-    assert (account["srcSysCd"], account["srcAcctId"], account["srcAcctId2"]) == (
+    assert (account["srcSysCd"], account["srcAcctId"]) == (
         "ISU",
         "0000123456",
-        "",
     )
     assert transport.mock_calls[1][2] == {"accountNumber": "0000123456"}
 
@@ -299,7 +303,10 @@ async def test_new_accounts_feed_existing_usage_and_billing_methods(
     assert usage_body["srcAcctId"] == (
         "existing-source" if explicit_ids else "0000123456"
     )
-    assert usage_body["srcAcctId2"] == ("secondary" if explicit_ids else "")
+    assert "srcAcctId2" not in usage_body
+    assert usage_body["includeWeatherData"] is True
+    assert usage_body["showYear"] is True
+    assert usage_body["includeNetMetering"] is True
     assert comparison_body["accountNumber"] == "0000123456"
     assert "srcSysCd" not in comparison_body
     assert "srcAcctId" not in comparison_body
@@ -335,7 +342,7 @@ async def test_multiple_accounts_keep_separate_source_ids_and_meter_links(
     meters = await client.get_meters()
     assert meters["meter-1"]["account"]["srcAcctId"] == "existing-source"
     assert meters["meter-2"]["account"]["srcAcctId"] == "0000654321"
-    assert meters["meter-2"]["account"]["srcAcctId2"] == ""
+    assert "srcAcctId2" not in meters["meter-2"]["account"]
     assert set(meters) == {"meter-1", "meter-2"}
 
 

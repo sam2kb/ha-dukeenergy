@@ -9,6 +9,6 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/sam2kb/ha-dukeenergy/issues",
   "loggers": ["aiodukeenergy_co"],
-  "requirements": ["aiodukeenergy-co==1.5.3"],
+  "requirements": ["aiodukeenergy-co==1.5.4"],
   "version": "2.5.0"
 }

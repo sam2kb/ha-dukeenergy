@@ -12,7 +12,7 @@ It is a fork of [hunterjm/ha-dukeenergy](https://github.com/hunterjm/ha-dukeener
 the changelog dates this fork's own work from 2026-10-19.
 
 Every call to Duke Energy goes through the `aiodukeenergy-co` package from PyPI
-(import name `aiodukeenergy_co`), pinned to 1.5.3. The pin appears in four
+(import name `aiodukeenergy_co`), pinned to 1.5.4. The pin appears in four
 places that have to agree: `custom_components/duke_energy/manifest.json`
 `requirements`, which is what Home Assistant installs; the `dev` group in
 `pyproject.toml`; `requirements-test-current.txt`; and `uv.lock`. There is no
@@ -111,7 +111,7 @@ External PyPI dependency, described above. The parts that matter here:
   memory; pass `fresh=True` to bypass the cache. Account details come from a
   POST to `account/details` and invoices from
   `billing-and-payment/invoice/list`; both moved with Duke's app 7.12.1, so
-  keep the client at 1.5.3 or newer.
+  keep the client at 1.5.4 or newer.
 - `duke_auth.py`: `AbstractDukeEnergyAuth`, whose `request()` injects the Duke
   bearer token and refreshes it as needed, and a standalone `DukeEnergyAuth`
   used outside Home Assistant.
