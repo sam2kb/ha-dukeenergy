@@ -9,6 +9,8 @@ The 2.2.0 entry credits the features inherited from that base.
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-15
+
 - Update `aiodukeenergy-co` to 1.5.4. Usage graph requests now carry the flags the Duke app sends, including net metering, which fixes HTTP 500 responses for net-metered accounts that broke the bill-cycle summary, and no longer send `srcAcctId2`.
 
 ## [2.5.0] - 2026-12-09
