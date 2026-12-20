@@ -98,6 +98,20 @@ _AUTH_FAILURE_STATUSES = frozenset({HTTPStatus.UNAUTHORIZED})
 # That says nothing about the token, so retry instead of prompting sign-in.
 _BLOCKED_STATUSES = frozenset({HTTPStatus.FORBIDDEN})
 
+# HTTP statuses that say the API is busy or unreachable. Duke's login answers
+# a 500 with "Login is disabled at this time" while it is down, which is not a
+# verdict on the token either.
+_TRANSIENT_STATUSES = frozenset(
+    {
+        HTTPStatus.REQUEST_TIMEOUT,
+        HTTPStatus.TOO_MANY_REQUESTS,
+        HTTPStatus.INTERNAL_SERVER_ERROR,
+        HTTPStatus.BAD_GATEWAY,
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        HTTPStatus.GATEWAY_TIMEOUT,
+    }
+)
+
 type DukeEnergyConfigEntry = ConfigEntry[DukeEnergyCoordinator]
 
 
@@ -130,6 +144,9 @@ def _translate_auth_errors() -> Iterator[None]:
             raise ConfigEntryAuthFailed from err
         if err.status in _BLOCKED_STATUSES:
             msg = f"Duke Energy refused the request: HTTP {err.status}"
+            raise UpdateFailed(msg) from err
+        if err.status in _TRANSIENT_STATUSES:
+            msg = f"Duke Energy is unavailable: HTTP {err.status}"
             raise UpdateFailed(msg) from err
         raise
 

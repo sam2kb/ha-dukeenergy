@@ -301,6 +301,42 @@ async def test_blocked_request_fails_poll_without_reauth(
     )
 
 
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+async def test_transient_http_error_fails_poll_without_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_with_meters: AsyncMock,
+    auto_enable_custom_integrations: None,
+    status: int,
+) -> None:
+    """Duke's login being down is a failed poll that retries, not an auth failure.
+
+    The 500 case is Duke's "Login is disabled at this time" answer from the
+    token exchange, which the client raises as an HTTP error since 1.5.5.
+    """
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+    mock_api_with_meters.get_meters.side_effect = ClientResponseError(
+        SimpleNamespace(
+            real_url=URL("https://api-v2.cma.duke-energy.app/login/auth-token")
+        ),
+        (),
+        status=status,
+        message="Login is disabled at this time",
+    )
+    coordinator = DukeEnergyCoordinator(hass, mock_api_with_meters, mock_config_entry)
+
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert coordinator.last_update_success is False
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.status == STATUS_FAILED
+    assert not hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+
 async def test_auth_error_starts_reauth(
     recorder_mock: object,
     hass: HomeAssistant,
