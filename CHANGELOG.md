@@ -9,6 +9,8 @@ The 2.2.0 entry credits the features inherited from that base.
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-20
+
 - Update `aiodukeenergy-co` to 1.5.5. While Duke had its login disabled, the token exchange answered a JSON 500 and the client raised an auth failure, which put the integration into reauthentication until it was reloaded. That answer now arrives as a retryable HTTP error, and the failed sign-in log includes Duke's message. A poll that hits an HTTP 408, 429 or 5xx response now fails and retries at the next scheduled time instead of logging an unexpected error.
 - The sign-in link now carries the same app version marker as the client used for the token exchange.
 
